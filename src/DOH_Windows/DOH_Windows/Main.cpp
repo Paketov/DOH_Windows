@@ -663,11 +663,9 @@ static unsigned __stdcall WorkerProc(void* data) {
 
 	const int SendBufferSize = 8192;
 	const int ReciveBufferSize = 8192; 
-	//const int Base64BufSize = 8192;
 
 	char* SendBuffer = (char*)malloc(SendBufferSize + 16);
 	char* ReciveBuffer = (char*)malloc(ReciveBufferSize + 16);
-	//char* Base64Buf = (char*)malloc(Base64BufSize + 16);
 
 	int SendBufferPos = 0;
 	int ReciveBufferPos = 0;
@@ -725,30 +723,13 @@ static unsigned __stdcall WorkerProc(void* data) {
 
 	ssl_ctx_locker.UnlockWrite();
 
-	//int CountPollCheck = 0;
-	//int CurWaitTime;
-
 	OutputDebugString(TEXT("DOH_Windows: enter worker proc main loop"));
 	for (;;) {
 		DbgCheckHeap();
 		Fds[1].revents = 0;
 
-		//CurWaitTime = WaitTime;
-		//if (WaitTime == DOH_WAIT_RESPONCE_MILLISEC)
-		//	CurWaitTime = (DOH_WAIT_RESPONCE_MILLISEC / 6);
-		//else
-		//	CountPollCheck = 0;
-
 		int PollRes = LqPollCheck(Fds, CountFds, WaitTime);
-		//if (PollRes == 0) {
-		//	if (WaitTime == DOH_WAIT_RESPONCE_MILLISEC) {
-		//		CountPollCheck++;
-		//		if (CountPollCheck < 6)
-		//			PollRes = 1;
-		//	}
-		//}else{
-		//	CountPollCheck = 0;
-		//}
+
 		if (Fds[0].revents & LQ_POLLIN) { //If have input task event
 			DbgConsolePrintf("Event received %s\n", Wrk->ServerInfo->Ip);
 
@@ -779,8 +760,12 @@ static unsigned __stdcall WorkerProc(void* data) {
 				if (!ver_res.verified) {
 					//On Windows SChannel can generate error because OCSP and CRL domain not getted
 					//You need add in doh.txt OCSP and CRL domains IP addresses
-
 					char Buf[500];
+
+					cert_info info;
+					memset(&info, 0, sizeof(info));
+					pchat_ssl_get_cert_info(&info, ssl);
+					
 					snprintf(
 						Buf, 
 						sizeof(Buf), 
@@ -797,6 +782,23 @@ static unsigned __stdcall WorkerProc(void* data) {
 						ver_res.error
 					);
 
+					//Show CRL and OCSP urls for user
+					for (int i = 0; i < info.crl_urls_count; i++) {
+						snprintf(Buf, sizeof(Buf)-2, "\tCRL url for adding in hosts in doh.txt: %s", info.crl_urls[i]);
+						OutputDebugStringA(Buf);
+						DbgConsolePrintf(
+							"\tCRL url for adding in hosts in doh.txt: %s\n",
+							info.crl_urls[i]
+						);
+					}
+					for (int i = 0; i < info.ocsp_urls_count; i++) {
+						snprintf(Buf, sizeof(Buf) - 2, "\tOCSP url for adding in hosts in doh.txt: %s", info.ocsp_urls[i]);
+						OutputDebugStringA(Buf);
+						DbgConsolePrintf(
+							"\tOCSP url for adding in hosts in doh.txt: %s\n",
+							info.ocsp_urls[i]
+						);
+					}
 					goto lblPollHup;
 				}
 				
@@ -806,7 +808,7 @@ static unsigned __stdcall WorkerProc(void* data) {
 				Fds[1].events = LQ_POLLHUP;
 				Fds[1].revents = 0;
 				CountFds = 2;
-				DbgConsolePrintf("Conn created %s\n", Wrk->ServerInfo->Ip);
+				DbgConsolePrintf("Conn created %s(%s)\n", Wrk->ServerInfo->Ip, HostString);
 			}
 
 
@@ -831,10 +833,6 @@ static unsigned __stdcall WorkerProc(void* data) {
 				} else {
 					/* DNS Over HTTPS */
 
-					//int Base64Len = LqDataToBase64(true, false, CurTsk->Buf, CurTsk->BufLen, Base64Buf, Base64BufSize - 3);
-					//if ((SendBufferPos + (Base64Len + 256 + HostStringLen + PathStringLen)) > SendBufferSize) { //If queue very hight
-					//	goto Continue4;
-					//}
 					if ((SendBufferPos + 256 + HostStringLen + PathStringLen + CurTsk->BufLen) > SendBufferSize) { //If queue very hight
 						break;
 					}
@@ -850,7 +848,6 @@ static unsigned __stdcall WorkerProc(void* data) {
 						//"User-Agent: curl/7.54.0\r\n"
 						"\r\n",
 						PathString,
-						//Base64Buf,
 						HostString,
 						(int)CurTsk->BufLen
 						);
@@ -887,10 +884,7 @@ static unsigned __stdcall WorkerProc(void* data) {
 			}
 			if (SendBufferPos <= 0) {
 				Fds[1].events &= ~LQ_POLLOUT;
-				//WaitTime = DisconnectWaitTime;
-			}/* else {
-				WaitTime = 500;
-			}*/
+			}
 		}
 
 		if (CountFds > 1) { //If have data in socket
@@ -1109,12 +1103,6 @@ lbl_err_ssl_ctx_not_created:
 		pchat_ssl_ctx_free(ctx);
 		ssl_ctx_locker.UnlockWrite();
 	}
-	//if (ssl_ctx != NULL) {
-	//	ssl_ctx_locker.LockWriteYield();
-	//	SSL_CTX_free(ssl_ctx);
-	//	ssl_ctx_locker.UnlockWrite();
-	//	ssl_ctx = NULL;
-	//}
 
 	OutputDebugString(TEXT("DOH_Windows: WorkerProc memory free"));
 	free(QueryString);
@@ -1123,7 +1111,6 @@ lbl_err_ssl_ctx_not_created:
 
 	free(SendBuffer);
 	free(ReciveBuffer);
-	//free(Base64Buf);
 
 	DbgCheckHeap();
 	OutputDebugString(TEXT("DOH_Windows: exit from WorkerProc"));
@@ -1249,10 +1236,6 @@ static unsigned __stdcall MainDOH(void* data) {
 		}
 		
 		if (res <= 0) {
-			//if (!LqHandleIsInvalid(UDPSocket))
-			//LqConnClose(UDPSocket);
-			//UDPSocket = ConnBindUDP(LocalAddress, LocalPort, 1024);
-			//Sleep(500);
 			goto lblContinue5;
 		}
 		Req->BufLen = res;
@@ -1366,10 +1349,6 @@ lblOut:
 	}
 
 	OutputDebugString(TEXT("DOH_Windows: Workers threads stopped"));
-	//if (UDPSocket != -1) {
-	//	LqConnClose(UDPSocket);
-	//	UDPSocket = -1;
-	//}
 
 	if (ConfigFile2 != ConfigFile) {
 		free(ConfigFile);
@@ -1456,8 +1435,7 @@ extern "C" __declspec(dllexport) VOID WINAPI ServiceMain(DWORD argc, LPTSTR argv
 	serviceStatusHandle = RegisterServiceCtrlHandlerW(SVCNAME, (LPHANDLER_FUNCTION)ServiceHandler);
 
 	UpdateServiceStatus(SERVICE_START_PENDING);
-	//unsigned int ThreadId = 0;
-	//_beginthreadex(NULL, 0, MainDOH, NULL, 0, &ThreadId);
+
 	MainDOH(NULL);
 }
 
@@ -1522,11 +1500,11 @@ extern "C" __declspec(dllexport) VOID WINAPI SetFailureActions() {
 	OutputDebugString(TEXT("DOH_Windows: Start SetFailureActions()"));
 
 	failActions[0].Type = SC_ACTION_RESTART; //Failure action: Restart Service
-	failActions[0].Delay = 1000; //number of milliseconds to wait before performing failure action = 2minutes
+	failActions[0].Delay = 5000; //number of milliseconds to wait before performing failure action = 2minutes
 	failActions[1].Type = SC_ACTION_RESTART;
-	failActions[1].Delay = 1000;
+	failActions[1].Delay = 5000;
 	failActions[2].Type = SC_ACTION_RESTART;
-	failActions[2].Delay = 1000;
+	failActions[2].Delay = 5000;
 
 	servFailActions.dwResetPeriod = 86400; // Reset Failures Counter, in Seconds = 1day
 	servFailActions.lpCommand = NULL; //Command to perform due to service failure, not used

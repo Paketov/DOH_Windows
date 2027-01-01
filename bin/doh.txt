@@ -18,6 +18,9 @@ HostsMatch:
   #google
   i.pki.goog$ 142.251.142.227
   c.pki.goog$ 142.251.38.99
+  pki.goog$ 216.239.32.29
+  ocsp.pki.goog$ 142.251.142.227
+  cr1.pki.goog$ 172.217.20.174
  #another domains
 
   ?*.lon.llnw.net$		0.0.0.0
